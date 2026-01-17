@@ -57,28 +57,63 @@ def get_memes():
         memes = json.load(f)
     return jsonify(memes)
 
+@app.route('/stats')
+def get_stats():
+    """Get statistics about the meme collection"""
+    try:
+        with open(MEME_JSON, 'r') as f:
+            memes = json.load(f)
+
+        # Collect tag frequencies
+        tag_counts = {}
+        for meme in memes:
+            for tag in meme.get('tags', []):
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        # Sort tags by frequency
+        popular_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+
+        stats = {
+            'total_memes': len(memes),
+            'total_tags': len(tag_counts),
+            'popular_tags': [{'tag': tag, 'count': count} for tag, count in popular_tags]
+        }
+        return jsonify(stats)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return jsonify({'total_memes': 0, 'total_tags': 0, 'popular_tags': []})
+
 # New route for uploading memes
 @app.route('/upload', methods=['POST'])
 def upload_meme():
+    # Check if request wants JSON response
+    wants_json = request.headers.get('Accept') == 'application/json'
+
     if 'meme_image' not in request.files:
-        # No file part in the request
+        if wants_json:
+            return jsonify({'success': False, 'error': 'No file provided'}), 400
         return redirect(url_for('home'))
 
     file = request.files['meme_image']
 
     if file.filename == '':
-        # No selected file
+        if wants_json:
+            return jsonify({'success': False, 'error': 'No file selected'}), 400
+        return redirect(url_for('home'))
+
+    if not allowed_file(file.filename):
+        if wants_json:
+            return jsonify({'success': False, 'error': 'Invalid file type. Allowed: png, jpg, jpeg, gif'}), 400
         return redirect(url_for('home'))
 
     if file and allowed_file(file.filename):
         filename = secure_filename(file.filename)
-        file.save(os.path.join(MEME_FOLDER, filename)) # Save to UPLOAD_FOLDER (which is MEME_FOLDER)
+        file.save(os.path.join(MEME_FOLDER, filename))
 
         # Update memes index with the new meme's details
         description = request.form.get('description', '')
         tags_raw = request.form.get('tags', '')
         tags = [tag.strip() for tag in tags_raw.split(',') if tag.strip()]
-        if not tags: # Provide default tags if none are given
+        if not tags:
             tags = ['fwog', 'meme', 'community']
 
         # Reload existing memes, add new one, save
@@ -86,18 +121,22 @@ def upload_meme():
             with open(MEME_JSON, 'r') as f:
                 memes = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
-            memes = [] # Start with empty list if file doesn't exist or is corrupt
+            memes = []
 
-        memes.append({
+        new_meme = {
             'filename': filename,
             'path': f'memes/{filename}',
             'description': description,
             'tags': tags,
-        })
+        }
+        memes.append(new_meme)
+
         with open(MEME_JSON, 'w') as f:
             json.dump(memes, f, indent=4)
 
-    # Redirect back to the home page after upload
+        if wants_json:
+            return jsonify({'success': True, 'meme': new_meme}), 200
+
     return redirect(url_for('home'))
 
 
